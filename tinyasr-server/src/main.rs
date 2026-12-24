@@ -1,5 +1,6 @@
 //! Local speech recognition server for tinyasr models, with the same request as whisper.cpp `whisper-server`:
-//! `POST /inference`, multipart/form-data, field `file` = 16 kHz mono WAV; the answer is `{"text": "..."}`.
+//! `POST /inference`, multipart/form-data, field `file` = 16 kHz mono WAV,
+//! optional field `prompt` = text with rare words to expect; the answer is `{"text": "..."}`.
 //!
 //! Copyright (C) 2026 iwedoon. Licence: GPL-3.0-or-later, see LICENSE.
 mod audio;
@@ -69,12 +70,16 @@ fn join_pieces(texts: &[String]) -> String {
     out
 }
 
-fn recognize(models: &Models, lang: &str, pcm: &[f32]) -> String {
+fn recognize(models: &Models, lang: &str, prompt: &str, pcm: &[f32]) -> String {
     let texts: Vec<String> = audio::pieces(pcm)
         .into_iter()
         .map(|range| {
             let mut text = String::new();
             let mut t = Transcription::new(models, &[lang], BEAM);
+            if !prompt.is_empty() {
+                // Rare words of the prompt become more likely; the library skips the common ones and picks the score.
+                t.set_context(&[(prompt, 1.0)], 0.0);
+            }
             for chunk in audio::padded(&pcm[range]).chunks(audio::RATE) {
                 t.push(chunk);
                 while let Some(words) = t.next() {
@@ -109,8 +114,10 @@ fn handle(stream: TcpStream, models: &Mutex<Models>, lang: &str) {
                 Ok(p) => p,
                 Err(e) => return error("400 Bad Request", &e),
             };
+            let prompt = http::form_field(&request.content_type, &request.body, "prompt").unwrap_or_default();
+            let prompt = String::from_utf8_lossy(prompt);
             let models = models.lock().unwrap_or_else(|e| e.into_inner());
-            let text = recognize(&models, lang, &pcm);
+            let text = recognize(&models, lang, prompt.trim(), &pcm);
             http::respond(&stream, "200 OK", &format!("{{\"text\":{}}}", http::json_string(&text)));
         }
         _ => error("404 Not Found", "not found"),

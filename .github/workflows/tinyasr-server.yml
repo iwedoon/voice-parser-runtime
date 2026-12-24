@@ -32,8 +32,8 @@ jobs:
       - name: Test and build
         run: |
           rustc -V
-          cargo test --release
-          cargo build --release
+          cargo test --release --locked
+          cargo build --release --locked
 
       - name: Recognise a sample
         run: |
@@ -63,7 +63,6 @@ jobs:
           path: |
             tinyasr-server/dist/*.7z
             tinyasr-server/dist/*.tar.gz
-            tinyasr-server/Cargo.lock
           if-no-files-found: error
 
       - name: Publish release
