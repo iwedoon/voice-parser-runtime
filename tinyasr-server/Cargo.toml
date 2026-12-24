@@ -1,0 +1,17 @@
+[package]
+name = "tinyasr-server"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Local HTTP speech recognition server on top of tinyasr"
+publish = false
+
+[dependencies]
+# 2026-12-22, library version 8
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "b96f6cd1c8d98f86b74098f58cad70a89b64b7c6" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

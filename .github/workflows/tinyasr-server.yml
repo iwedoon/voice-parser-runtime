@@ -1,0 +1,76 @@
+name: tinyasr-server
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['tinyasr-server-*']
+    paths: ['tinyasr-server/**', '.github/workflows/tinyasr-server.yml']
+
+permissions:
+  contents: write
+
+env:
+  HF: https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models
+  VAD_SHA256: 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13
+  MODEL_SHA256: 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53
+  # No dependency on the Visual C++ runtime.
+  RUSTFLAGS: -C target-feature=+crt-static
+  GIT_LFS_SKIP_SMUDGE: 1
+
+defaults:
+  run:
+    shell: bash
+    working-directory: tinyasr-server
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test and build
+        run: |
+          rustc -V
+          cargo test --release
+          cargo build --release
+
+      - name: Recognise a sample
+        run: |
+          curl -fsSL -o vad.gz "$HF/silero_vad.onnx.gz" && echo "$VAD_SHA256  vad.gz" | sha256sum -c
+          curl -fsSL -o model.gz "$HF/en-ru-uk.tzf.gz" && echo "$MODEL_SHA256  model.gz" | sha256sum -c
+          gunzip -c vad.gz > silero_vad.onnx && gunzip -c model.gz > en-ru-uk.tzf
+          curl -fsSL -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.0/samples/jfk.wav
+          target/release/tinyasr-server.exe -m en-ru-uk.tzf -vm silero_vad.onnx -l en --port 8999 &
+          for i in $(seq 50); do curl -fs http://127.0.0.1:8999/ && break; sleep 0.2; done
+          curl -fsS -F file=@jfk.wav -F temperature=0 http://127.0.0.1:8999/inference | tee answer.json
+          kill %1
+          grep -qi "ask not what your country can do for you" answer.json
+
+      - name: Pack
+        run: |
+          mkdir -p dist/tinyasr
+          cp target/release/tinyasr-server.exe LICENSE silero_vad.onnx dist/tinyasr/
+          (cd dist && 7z a -t7z -mx=9 tinyasr-server-x64.7z tinyasr)
+          # Complete source of the program, with the tinyasr library it is built from.
+          mkdir -p .cargo && cargo vendor --locked vendor > .cargo/config.toml
+          tar -czf dist/tinyasr-server-source.tar.gz Cargo.toml Cargo.lock LICENSE src vendor .cargo
+          ls -l dist && sha256sum dist/tinyasr-server*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tinyasr-server
+          path: |
+            tinyasr-server/dist/*.7z
+            tinyasr-server/dist/*.tar.gz
+            tinyasr-server/Cargo.lock
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.7z dist/*.tar.gz --latest=false \
+            --title "tinyasr-server ${GITHUB_REF_NAME#tinyasr-server-}, Windows x64" \
+            --notes "Speech recognition server for the tinyasr models, GPL-3.0-or-later. Source: tinyasr-server/ in this repository and tinyasr-server-source.tar.gz."
